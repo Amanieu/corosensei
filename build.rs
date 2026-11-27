@@ -12,7 +12,13 @@ use std::env;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
-    // We only care about ARM.
+    // arm64e has the same target_arch and target_abi cfgs as ordinary AArch64.
+    println!("cargo:rustc-check-cfg=cfg(apple_arm64e)");
+    if env::var("TARGET").unwrap().starts_with("arm64e-apple-") {
+        autocfg::emit("apple_arm64e");
+    }
+
+    // The remaining probes are ARM-specific.
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     if arch != "arm" {
         return;
