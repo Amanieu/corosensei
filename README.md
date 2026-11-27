@@ -239,6 +239,7 @@ Requires `std`.
 #### `asm-unwind`
 
 This feature uses the `asm_unwind` nightly feature to allow panics to unwind directly through the inline assembly used in this crate, which can improve performance since it doesn't need to be passed across stack boundaries as a `Result`.
+This feature is mutually exclusive with `sanitizer` because ASan must observe both halves of every stack switch.
 
 Implies `unwind`.
 

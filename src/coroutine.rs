@@ -48,7 +48,8 @@ impl<Yield, Return> CoroutineResult<Yield, Return> {
 /// runtime of any stack switches.
 #[inline]
 pub(crate) fn adjusted_stack_base(stack: &impl stack::Stack) -> StackPointer {
-    unsafe { StackPointer::new_unchecked(stack.base().get() - mem::size_of::<SanitizerFiber>()) }
+    let base = (stack.base().get() - mem::size_of::<SanitizerFiber>()) & !(STACK_ALIGNMENT - 1);
+    unsafe { StackPointer::new_unchecked(base) }
 }
 
 /// A coroutine wraps a closure and allows suspending its execution more than
