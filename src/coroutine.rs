@@ -366,12 +366,6 @@ impl<Input, Yield, Return, Stack: stack::Stack> Coroutine<Input, Yield, Return, 
     /// This can only be done safely if there are no objects currently on the
     /// coroutine's stack that need to execute `Drop` code.
     pub unsafe fn force_reset(&mut self) {
-        #[cfg(windows)]
-        if let Some(stack_ptr) = self.stack_ptr {
-            if self.started() {
-                arch::reset_teb_fields_from_suspended(adjusted_stack_base(&self.stack), stack_ptr);
-            }
-        }
         self.stack_ptr = None;
     }
 
@@ -413,7 +407,7 @@ impl<Input, Yield, Return, Stack: stack::Stack> Coroutine<Input, Yield, Return, 
         // initial object.
         if !self.started() {
             unsafe {
-                arch::drop_initial_obj(adjusted_stack_base(&self.stack), stack_ptr, self.drop_fn);
+                arch::drop_initial_obj(stack_ptr, self.drop_fn);
             }
             self.stack_ptr = None;
             return;

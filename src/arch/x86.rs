@@ -471,11 +471,7 @@ pub unsafe fn switch_and_throw(
 
 /// Drops the initial object on a coroutine that has not started yet.
 #[inline]
-pub unsafe fn drop_initial_obj(
-    _stack_base: StackPointer,
-    stack_ptr: StackPointer,
-    drop_fn: unsafe fn(ptr: *mut u8),
-) {
+pub unsafe fn drop_initial_obj(stack_ptr: StackPointer, drop_fn: unsafe fn(ptr: *mut u8)) {
     let ptr = (stack_ptr.get() as *mut u8).add(20);
     drop_fn(ptr);
 }
