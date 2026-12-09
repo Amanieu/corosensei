@@ -1,5 +1,11 @@
 use core::mem;
 
+#[cfg(target_os = "fuchsia")]
+compile_error!("Fuchsia requires switching the unsafe stack or shadow call stack");
+
+#[cfg(apple_arm64e)]
+compile_error!("Apple arm64e requires pointer authentication in the stack-switch trampolines");
+
 // Helper macros to deal with platform-specific differences in assembly code
 // between ELF, Mach-O and COFF file formats.
 cfg_if::cfg_if! {
@@ -122,7 +128,10 @@ cfg_if::cfg_if! {
 #[inline]
 unsafe fn allocate_obj_on_stack<T>(sp: &mut usize, sp_offset: usize, obj: T) {
     // Sanity check to avoid stack overflows.
-    assert!(mem::size_of::<T>() <= 1024, "type is too big to transfer");
+    assert!(
+        mem::size_of::<T>() <= 1024 && mem::align_of::<T>() <= 1024,
+        "type is too big to transfer"
+    );
 
     if mem::align_of::<T>() > STACK_ALIGNMENT {
         *sp -= mem::size_of::<T>();

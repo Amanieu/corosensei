@@ -21,29 +21,25 @@
 //!
 //! ```text
 //! +--------------------------+  <- Stack base
-//! | TEB.StackLimit           |  <- These are set by switch_and_reset from the
-//! +--------------------------+   | the values in the TEB (see below) so that
-//! | TEB.GuaranteedStackBytes |  <- they can be updated in the `Stack` if it
-//! +--------------------------+     is later reused for another coroutine.
-//! | Initial func             |     The other 2 TEB fields don't need to be
-//! +--------------------------+     saved since they are constant for the
-//! | Parent link              |     lifetime of the stack.
-//! +--------------------------+
-//! |                          |
-//! ~     ...                  ~
-//! |                          |
-//! +--------------------------+
-//! | TEB.GuaranteedStackBytes |  <-
+//! | TEB.StackLimit           |  <-
 //! +--------------------------+   | These are fields in the Thread Environment
-//! | TEB.DeallocationStack    |  <- Block (TEB) which need to be saved and
+//! | TEB.GuaranteedStackBytes |  <- Block (TEB) which need to be saved and
 //! +--------------------------+   | restored when switching stacks. The OS
-//! | TEB.StackLimit           |  <- looks at these fields for various stack
+//! | TEB.DeallocationStack    |  <- looks at these fields for various stack
 //! +--------------------------+   | related operations.
 //! | TEB.StackBase            |  <-
 //! +--------------------------+
 //! | TEB.ExceptionList        |  <- This is the legacy SEH exception handler
 //! +--------------------------+     chain which is not used in Win64 but is
-//! | Saved RBP                |     used in Wine.
+//! | Initial func             |     used in Wine.
+//! +--------------------------+
+//! | Parent link              |
+//! +--------------------------+
+//! |                          |
+//! ~     ...                  ~
+//! |                          |
+//! +--------------------------+
+//! | Saved RBP                |
 //! +--------------------------+
 //! | Saved RBX                |
 //! +--------------------------+
@@ -83,9 +79,15 @@
 //!
 //! ```text
 //! +--------------------------+  <- Stack base
-//! | TEB.StackLimit           |  <- These haven't been initialized yet at this
-//! +--------------------------+   | point.
-//! | TEB.GuaranteedStackBytes |  <-
+//! | TEB.StackLimit           |  <-
+//! +--------------------------+   |
+//! | TEB.GuaranteedStackBytes |  <- Initial values for the TEB fields on the
+//! +--------------------------+   | new stack.
+//! | TEB.DeallocationStack    |  <-
+//! +--------------------------+   |
+//! | TEB.StackBase            |  <-
+//! +--------------------------+
+//! | TEB.ExceptionList        |  <- Filled in on the first yield.
 //! +--------------------------+
 //! | Initial func             |
 //! +--------------------------+
@@ -94,14 +96,6 @@
 //! |                          |
 //! ~ Initial obj              ~  <- This has an unknown size, but the size is
 //! |                          |     rounded up to `STACK_ALIGNMENT`.
-//! +--------------------------+
-//! | TEB.GuaranteedStackBytes |  <-
-//! +--------------------------+   |
-//! | TEB.DeallocationStack    |  <- Initial values for the TEB fields on the
-//! +--------------------------+   | new stack.
-//! | TEB.StackLimit           |  <-
-//! +--------------------------+   |
-//! | TEB.StackBase            |  <-
 //! +--------------------------+
 //! | Initial RIP              |  <- Points to stack_init_trampoline
 //! +--------------------------+
@@ -119,8 +113,24 @@ use crate::util::EncodedValue;
 
 pub const STACK_ALIGNMENT: usize = 16;
 pub const PARENT_STACK_OFFSET: usize = 0;
-pub const PARENT_LINK_OFFSET: usize = 32;
+pub const PARENT_LINK_OFFSET: usize = 56;
 pub type StackWord = u64;
+
+// Restore the four stack TEB fields shared by first entry and resume.
+macro_rules! restore_stack_teb_fields {
+    () => {
+        concat!(
+            "mov rcx, [rsi - 8]\n",
+            "mov gs:[0x10], rcx\n", // StackLimit
+            "mov rcx, [rsi - 16]\n",
+            "mov gs:[0x1748], rcx\n", // GuaranteedStackBytes
+            "mov rcx, [rsi - 24]\n",
+            "mov gs:[0x1478], rcx\n", // DeallocationStack
+            "mov rcx, [rsi - 32]\n",
+            "mov gs:[0x8], rcx\n", // StackBase
+        )
+    };
+}
 
 global_asm!(
     ".balign 16",
@@ -136,20 +146,17 @@ global_asm!(
     // Save RBP from the parent context last to create a valid frame record.
     "push rbp",
     // Fill in the parent link.
-    "mov [rsi - 32], rsp",
-    // Adjust RSI to point to the parent link for the second argument.
-    "sub rsi, 32",
+    "mov [rsi - 56], rsp",
     // Switch to the coroutine stack, skipping the address of
     // stack_init_trampoline() at the top of the stack.
     "lea rsp, [rdx + 8]",
     // Reset the ExceptionList field of the TEB. This is not used on Win64 but
     // it *is* used by Wine. The end-of-chain value is !0.
     "mov qword ptr gs:[0x0], 0xffffffffffffffff",
-    // Pop the TEB fields for our new stack.
-    "pop qword ptr gs:[0x8]",    // StackBase
-    "pop qword ptr gs:[0x10]",   // StackLimit
-    "pop qword ptr gs:[0x1478]", // DeallocationStack
-    "pop qword ptr gs:[0x1748]", // GuaranteedStackBytes
+    // Restore the TEB fields for our new stack.
+    restore_stack_teb_fields!(),
+    // Adjust RSI to point to the parent link for the second argument.
+    "sub rsi, 56",
     // Set up the frame pointer to point at the parent link. This is needed for
     // the unwinding code below.
     "mov rbp, rsi",
@@ -290,8 +297,15 @@ extern "C" {
 pub unsafe fn init_stack<T>(stack: &impl Stack, func: InitialFunc<T>, obj: T) -> StackPointer {
     let mut sp = adjusted_stack_base(stack).get();
 
-    // Placeholders for returning TEB.StackLimit and TEB.GuaranteedStackBytes.
-    push(&mut sp, None);
+    // Write the TEB fields for the target stack. StackLimit and
+    // GuaranteedStackBytes are also used if the stack is reset before it starts.
+    let teb = stack.teb_fields();
+    push(&mut sp, Some(teb.StackLimit as StackWord));
+    push(&mut sp, Some(teb.GuaranteedStackBytes as StackWord));
+    push(&mut sp, Some(teb.DeallocationStack as StackWord));
+    push(&mut sp, Some(teb.StackBase as StackWord));
+
+    // Placeholder for ExceptionList, saved on the first yield.
     push(&mut sp, None);
 
     // Initial function.
@@ -302,14 +316,7 @@ pub unsafe fn init_stack<T>(stack: &impl Stack, func: InitialFunc<T>, obj: T) ->
 
     // Allocate space on the stack for the initial object, rounding to
     // STACK_ALIGNMENT.
-    allocate_obj_on_stack(&mut sp, 32, obj);
-
-    // Write the TEB fields for the target stack.
-    let teb = stack.teb_fields();
-    push(&mut sp, Some(teb.GuaranteedStackBytes as StackWord));
-    push(&mut sp, Some(teb.DeallocationStack as StackWord));
-    push(&mut sp, Some(teb.StackLimit as StackWord));
-    push(&mut sp, Some(teb.StackBase as StackWord));
+    allocate_obj_on_stack(&mut sp, 56, obj);
 
     // The stack is aligned to STACK_ALIGNMENT at this point.
     debug_assert_eq!(sp % STACK_ALIGNMENT, 0);
@@ -397,12 +404,17 @@ pub unsafe fn switch_yield(arg: EncodedValue, parent_link: *mut StackPointer) ->
     let ret_val;
 
     asm_may_unwind_yield!(
-        // Save the TEB fields to the stack.
-        "push qword ptr gs:[0x1748]", // GuaranteedStackBytes
-        "push qword ptr gs:[0x1478]", // DeallocationStack
-        "push qword ptr gs:[0x10]", // StackLimit
-        "push qword ptr gs:[0x8]", // StackBase
-        "push qword ptr gs:[0x0]", // ExceptionList
+        // Save the TEB fields to the stack base.
+        "mov rax, gs:[0x10]", // StackLimit
+        "mov [rdx + 48], rax",
+        "mov rax, gs:[0x1748]", // GuaranteedStackBytes
+        "mov [rdx + 40], rax",
+        "mov rax, gs:[0x1478]", // DeallocationStack
+        "mov [rdx + 32], rax",
+        "mov rax, gs:[0x8]", // StackBase
+        "mov [rdx + 24], rax",
+        "mov rax, gs:[0x0]", // ExceptionList
+        "mov [rdx + 16], rax",
 
         "push rbp",
         "push rbx",
@@ -439,7 +451,7 @@ pub unsafe fn switch_yield(arg: EncodedValue, parent_link: *mut StackPointer) ->
         "push rbp",
 
         // Update the parent link near the base of the stack.
-        "mov [rsi - 32], rsp",
+        "mov [rsi - 56], rsp",
 
         // Switch back to our stack, skipping the return address.
         "lea rsp, [rdx + 8]",
@@ -448,11 +460,9 @@ pub unsafe fn switch_yield(arg: EncodedValue, parent_link: *mut StackPointer) ->
         "pop rbp",
 
         // Restore the TEB fields.
-        "pop qword ptr gs:[0x0]", // ExceptionList
-        "pop qword ptr gs:[0x8]", // StackBase
-        "pop qword ptr gs:[0x10]", // StackLimit
-        "pop qword ptr gs:[0x1478]", // DeallocationStack
-        "pop qword ptr gs:[0x1748]", // GuaranteedStackBytes
+        restore_stack_teb_fields!(),
+        "mov rcx, [rsi - 40]",
+        "mov gs:[0x0], rcx", // ExceptionList
 
         // Pass the argument in RDI.
         inlateout("rdi") arg => ret_val,
@@ -472,13 +482,13 @@ pub unsafe fn switch_yield(arg: EncodedValue, parent_link: *mut StackPointer) ->
 #[inline(always)]
 pub unsafe fn switch_and_reset(arg: EncodedValue, parent_link: *mut StackPointer) -> ! {
     asm!(
-        // Write the 2 TEB fields which can change during corountine execution
+        // Write the 2 TEB fields which can change during coroutine execution
         // to the base of the stack. This is later recovered by
         // update_stack_teb_fields().
         "mov rax, gs:[0x10]", // StackLimit
-        "mov [rdx + 24], rax",
+        "mov [rdx + 48], rax",
         "mov rax, gs:[0x1748]", // GuaranteedStackBytes
-        "mov [rdx + 16], rax",
+        "mov [rdx + 40], rax",
 
         // Load the parent context's stack pointer.
         "mov rsp, [rdx]",
@@ -533,10 +543,15 @@ pub unsafe fn switch_and_throw(
         "push rbp",
 
         // Update the parent link near the base of the coroutine stack.
-        "mov [rsi - 32], rsp",
+        "mov [rsi - 56], rsp",
 
         // Switch to the coroutine stack.
         "mov rsp, rdx",
+
+        // Restore the TEB fields of the target context.
+        restore_stack_teb_fields!(),
+        "mov rcx, [rsi - 40]",
+        "mov gs:[0x0], rcx", // ExceptionList
 
         // Pop the return address of the target context.
         "pop rax",
@@ -544,13 +559,6 @@ pub unsafe fn switch_and_throw(
         // Restore RBP and RBX from the target context.
         "pop rbx",
         "pop rbp",
-
-        // Restore the TEB fields of the target context.
-        "pop qword ptr gs:[0x0]", // ExceptionList
-        "pop qword ptr gs:[0x8]", // StackBase
-        "pop qword ptr gs:[0x10]", // StackLimit
-        "pop qword ptr gs:[0x1478]", // DeallocationStack
-        "pop qword ptr gs:[0x1748]", // GuaranteedStackBytes
 
         // Simulate a call with an artificial return address so that the throw
         // function will unwind straight into the switch_and_yield() call with
@@ -594,32 +602,9 @@ pub unsafe fn switch_and_throw(
 }
 
 #[inline]
-pub unsafe fn drop_initial_obj(
-    stack_base: StackPointer,
-    stack_ptr: StackPointer,
-    drop_fn: unsafe fn(ptr: *mut u8),
-) {
-    let ptr = (stack_ptr.get() as *mut u8).add(40);
+pub unsafe fn drop_initial_obj(stack_ptr: StackPointer, drop_fn: unsafe fn(ptr: *mut u8)) {
+    let ptr = (stack_ptr.get() as *mut u8).add(8);
     drop_fn(ptr);
-
-    // Also copy the TEB fields to the base of the stack so that they can be
-    // retrieved by update_stack_teb_fields().
-    let base = stack_base.get() as *mut StackWord;
-    let stack = stack_ptr.get() as *const StackWord;
-    *base.sub(1) = *stack.add(2); // StackLimit
-    *base.sub(2) = *stack.add(4); // GuaranteedStackBytes
-}
-
-/// This function is called by `force_reset` to update the mutable TEB fields
-/// at the bottom of the parent stack with the ones from the suspended state.
-///
-/// The coroutine must be in a suspended state and *not* in the initial state.
-#[inline]
-pub unsafe fn reset_teb_fields_from_suspended(stack_base: StackPointer, stack_ptr: StackPointer) {
-    let base = stack_base.get() as *mut StackWord;
-    let stack = stack_ptr.get() as *const StackWord;
-    *base.sub(1) = *stack.add(5); // StackLimit
-    *base.sub(2) = *stack.add(7); // GuaranteedStackBytes
 }
 
 /// This function must be called after a stack has finished running a coroutine
@@ -690,13 +675,13 @@ pub unsafe fn setup_trap_trampoline<T>(
     val: T,
     handler: TrapHandler<T>,
 ) -> TrapHandlerRegs {
-    // Preserve the top 32 bytes of the stack since they contain the parent
-    // link. The top 16 bytes are filled by switch_and_reset() with TEB fields.
+    // Preserve the top 56 bytes of the stack since they contain the parent
+    // link, the initial function and the five TEB fields.
     let parent_link = stack_base.get() - PARENT_LINK_OFFSET;
 
     // Everything below this can be overwritten. Write the object to the stack.
     let mut sp = parent_link;
-    allocate_obj_on_stack(&mut sp, 32, val);
+    allocate_obj_on_stack(&mut sp, 56, val);
     let val_ptr = sp;
 
     // Set up a return address which returns to stack_init_trampoline.

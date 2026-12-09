@@ -641,7 +641,7 @@ mod trap_handler {
         unsafe {
             let mut handler: libc::sigaction = mem::zeroed();
             handler.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
-            handler.sa_sigaction = signal_handler as usize;
+            handler.sa_sigaction = signal_handler as *const () as usize;
             libc::sigfillset(&mut handler.sa_mask);
             if libc::sigaction(libc::SIGSEGV, &handler, ptr::null_mut()) != 0 {
                 panic!(

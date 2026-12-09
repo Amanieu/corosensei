@@ -328,6 +328,8 @@ pub unsafe fn switch_and_link(
         lateout("x20") _, lateout("x21") _, lateout("x22") _, lateout("x23") _,
         lateout("x24") _, lateout("x25") _, lateout("x26") _, lateout("x27") _,
         lateout("x28") _,
+        lateout("v8") _, lateout("v9") _, lateout("v10") _, lateout("v11") _,
+        lateout("v12") _, lateout("v13") _, lateout("v14") _, lateout("v15") _,
         clobber_abi("C"),
     );
 
@@ -408,6 +410,8 @@ pub unsafe fn switch_yield(arg: EncodedValue, parent_link: *mut StackPointer) ->
         lateout("x20") _, lateout("x21") _, lateout("x22") _, lateout("x23") _,
         lateout("x24") _, lateout("x25") _, lateout("x26") _, lateout("x27") _,
         lateout("x28") _,
+        lateout("v8") _, lateout("v9") _, lateout("v10") _, lateout("v11") _,
+        lateout("v12") _, lateout("v13") _, lateout("v14") _, lateout("v15") _,
         clobber_abi("C"),
     );
 
@@ -514,6 +518,8 @@ pub unsafe fn switch_and_throw(
         lateout("x20") _, lateout("x21") _, lateout("x22") _, lateout("x23") _,
         lateout("x24") _, lateout("x25") _, lateout("x26") _, lateout("x27") _,
         lateout("x28") _,
+        lateout("v8") _, lateout("v9") _, lateout("v10") _, lateout("v11") _,
+        lateout("v12") _, lateout("v13") _, lateout("v14") _, lateout("v15") _,
         clobber_abi("C"),
     );
 
@@ -521,11 +527,7 @@ pub unsafe fn switch_and_throw(
 }
 
 #[inline]
-pub unsafe fn drop_initial_obj(
-    _stack_base: StackPointer,
-    stack_ptr: StackPointer,
-    drop_fn: unsafe fn(ptr: *mut u8),
-) {
+pub unsafe fn drop_initial_obj(stack_ptr: StackPointer, drop_fn: unsafe fn(ptr: *mut u8)) {
     let ptr = (stack_ptr.get() as *mut u8).add(32);
     drop_fn(ptr);
 }

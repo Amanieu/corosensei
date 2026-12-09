@@ -232,13 +232,16 @@
 //! #### `asm-unwind`
 //!
 //! This feature uses the `asm_unwind` nightly feature to allow panics to unwind directly through the inline assembly used in this crate, which can improve performance since it doesn't need to be passed across stack boundaries as a `Result`.
+//! This feature is mutually exclusive with `sanitizer` because ASan must observe both halves of every stack switch.
 //!
 //! Implies `unwind`.
 
 #![no_std]
 #![cfg_attr(feature = "asm-unwind", feature(asm_unwind))]
-#![cfg_attr(target_arch = "powerpc64", feature(asm_experimental_arch))]
 #![warn(missing_docs)]
+
+#[cfg(all(feature = "asm-unwind", feature = "sanitizer"))]
+compile_error!("the `asm-unwind` and `sanitizer` features are mutually exclusive");
 
 // Must come first because it defines macros used by other modules.
 mod unwind;

@@ -419,19 +419,19 @@ pub unsafe fn switch_and_throw(
         "la.pcrel $ra, 0f",
 
         // Save the registers of the parent context.
-        "addi.d $sp, $sp, -32"
-        "st.d $s8, $sp, 16"
-        "st.d $ra, $sp, 8"
-        "st.d $fp, $sp, 0"
+        "addi.d $sp, $sp, -32",
+        "st.d $s8, $sp, 16",
+        "st.d $ra, $sp, 8",
+        "st.d $fp, $sp, 0",
 
         // Update the parent link near the base of the coroutine stack.
-        "addi.d $t1, $sp, 16"
-        "st.d $t1, $a1, -16"
+        "addi.d $t1, $sp, 16",
+        "st.d $t1, $a1, -16",
 
         // Load the coroutine registers, with the saved PC into RA.
-        "ld.d $ra, $t0, 16"
-        "ld.d $s8, $t0, 8"
-        "ld.d $fp, $t0, 0"
+        "ld.d $ra, $t0, 16",
+        "ld.d $s8, $t0, 8",
+        "ld.d $fp, $t0, 0",
 
         // Switch to the coroutine stack while popping the saved registers and
         // padding.
@@ -455,7 +455,7 @@ pub unsafe fn switch_and_throw(
         "0:",
 
         // Switch back to our stack and free the saved registers.
-        "addi.d $sp, $a2, 32",
+        "addi.d $sp, $a2, 16",
 
         // Helper function to trigger stack unwinding.
         throw = sym throw,
@@ -483,11 +483,7 @@ pub unsafe fn switch_and_throw(
 }
 
 #[inline]
-pub unsafe fn drop_initial_obj(
-    _stack_base: StackPointer,
-    stack_ptr: StackPointer,
-    drop_fn: unsafe fn(ptr: *mut u8),
-) {
+pub unsafe fn drop_initial_obj(stack_ptr: StackPointer, drop_fn: unsafe fn(ptr: *mut u8)) {
     let ptr = (stack_ptr.get() as *mut u8).add(32);
     drop_fn(ptr);
 }

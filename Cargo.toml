@@ -10,7 +10,7 @@ keywords = ["coroutine", "stack", "fiber", "generator"]
 categories = ["data-structures", "no-std", "concurrency"]
 exclude = [".github", "ci"]
 edition = "2021"
-rust-version = "1.59.0"
+rust-version = "1.84.0"
 
 [dependencies]
 cfg-if = "1.0.0"
