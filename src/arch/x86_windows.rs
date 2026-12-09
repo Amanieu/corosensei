@@ -801,7 +801,7 @@ pub unsafe fn setup_trap_trampoline<T>(
 
     // Set up registers for entry into the function.
     TrapHandlerRegs {
-        eip: trap_handler_trampoline as u32,
+        eip: trap_handler_trampoline as *const () as u32,
         esp: sp as u32,
         eax: initial_seh_handler as u32,
         ebx: handler as u32,

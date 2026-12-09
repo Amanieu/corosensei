@@ -238,7 +238,6 @@
 
 #![no_std]
 #![cfg_attr(feature = "asm-unwind", feature(asm_unwind))]
-#![cfg_attr(target_arch = "powerpc64", feature(asm_experimental_arch))]
 #![warn(missing_docs)]
 
 #[cfg(all(feature = "asm-unwind", feature = "sanitizer"))]

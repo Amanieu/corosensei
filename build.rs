@@ -24,6 +24,10 @@ fn main() {
         return;
     }
 
+    for cfg in ["fp_is_r7", "r9_reserved", "is_thumb", "has_thumb2"] {
+        println!("cargo:rustc-check-cfg=cfg({cfg})");
+    }
+
     // Probe some registers using asm! to see if they are reserved.
     let cfg = autocfg::new();
     let r7_available = cfg.probe_expression("unsafe { core::arch::asm!(\"\", out(\"r7\") _) }");
